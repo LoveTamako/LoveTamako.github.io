@@ -291,8 +291,7 @@ public class HttpCallExecutor {
 }
 ```
 
-
-#### 实现要点
+**实现要点**
 
 - **根据执行阶段判断调用结果**：异常类型难以穷举，也不能始终准确反映请求执行到了哪个阶段，因此不按异常类型逐一映射，而是看请求执行所处的位置和已有信息。请求尚未交给底层客户端执行时，可以确定请求未发送，返回 `FAILED`；进入底层客户端执行阶段后，如果无法确认请求是否已经发送或响应是否完整接收，则保守返回 `UNKNOWN`。这种方式避免了复杂的异常分类逻辑，也降低了对具体 HTTP Client 实现细节的依赖。
 
@@ -311,3 +310,77 @@ public class HttpCallExecutor {
   ```
 
   Lambda 表达式作为请求构建逻辑传入，执行器可以统一控制请求的构建和执行时机。
+
+
+### 3.4 使用示例
+
+完成统一 HTTP 调用层的封装后，调用方就可以通过 `HttpCallExecutor` 执行 HTTP 请求，而不必直接处理底层 `HttpClient` 的响应和异常。
+
+首先，创建并配置底层 `HttpClient`，然后将其注入 `HttpCallExecutor`：
+
+```java
+HttpClient httpClient = HttpClient.newBuilder()
+        .connectTimeout(Duration.ofSeconds(5))
+        .build();
+
+HttpCallExecutor executor = new HttpCallExecutor(httpClient);
+```
+
+这里将连接超时时间设置为 5 秒，并将创建好的 `HttpClient` 注入执行器。实际项目中，可以根据业务需要配置请求超时、代理、重定向等参数，并复用同一个 `HttpClient` 实例。
+
+接下来，以查询用户信息为例，通过 `execute()` 方法发起 HTTP 请求：
+
+```java
+CallResult<HttpResponse<byte[]>> result = executor.execute(() ->
+        HttpRequest.newBuilder()
+                .uri(URI.create("https://example.com/api/users/1001"))
+                .timeout(Duration.ofSeconds(10))
+                .GET()
+                .build()
+);
+```
+
+调用方通过 Lambda 表达式提供请求构建逻辑，执行器负责调用该逻辑获取 `HttpRequest`，再交给底层 `HttpClient` 执行，最终返回统一的 `CallResult`。
+
+拿到调用结果后，根据 `CallStatus` 进行处理：
+
+```java
+switch (result.status()) {
+
+    case COMPLETED -> {
+        HttpResponse<byte[]> response = result.response();
+
+        int statusCode = response.statusCode();
+        String body = new String(
+                response.body(),
+                StandardCharsets.UTF_8
+        );
+
+        // 根据 HTTP 状态码、响应体及接口约定判断业务结果
+        System.out.println("HTTP 状态码：" + statusCode);
+        System.out.println("响应内容：" + body);
+    }
+
+    case FAILED -> {
+        // 能够确认请求数据尚未发送到服务端
+        Throwable cause = result.cause();
+        System.err.println("HTTP 请求执行失败：" + cause.getMessage());
+    }
+
+    case UNKNOWN -> {
+        // 无法确认远端是否已经执行
+        Throwable cause = result.cause();
+        System.err.println("HTTP 调用结果未知：" + cause.getMessage());
+
+        // 根据业务情况，通过幂等机制或状态查询确认执行结果
+    }
+}
+```
+
+从上述代码可以看出，调用方只需要关注统一的三种调用状态，而不必了解底层 HTTP Client 抛出了什么异常。
+
+其中，`COMPLETED` 表示已经完整收到 HTTP 响应，并不代表业务处理成功。例如，服务端可能返回 HTTP 200，但响应体中的业务状态码表示操作失败；也可能返回 HTTP 500，并携带具体的错误信息。因此，调用方还需要结合 HTTP 状态码、响应体以及接口约定判断最终的业务结果。
+
+对于 `FAILED`，由于能够确认请求数据尚未发送到服务端，因此可以在问题排除后重新发起请求。对于 `UNKNOWN`，则不能直接认定远端操作失败，也不应盲目重试，而应结合业务幂等性、状态查询等机制进一步确认。
+
+通过以上示例，可以看到统一 HTTP 调用层将底层 HTTP 请求执行与结果识别封装在一起，使调用方能够使用一致的方式处理不同的调用结果，同时保留业务层对 HTTP 响应的自主判断能力。
