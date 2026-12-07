@@ -587,7 +587,7 @@ feed:userId:2 → [blogId:100, blogId:98, blogId:96, ...]  // 用户 2 的收件
    - 再主动拉取关注的大 V 的最新内容
    - 合并排序后返回
 
-![推拉结合示意](image.png)
+![推拉结合示意](practical.assets/friend-following-push-pull-hybrid.png)
 
 **优缺点分析：**
 
