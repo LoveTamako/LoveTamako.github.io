@@ -12,39 +12,101 @@ MySQL 里把经纬度存成两个 `double` 字段，计算距离需要全表扫�
 2. **数据准备**：把 `tb_shop` 中的店铺坐标按类型分组写入 Redis
 3. **附近商户搜索**：按距离升序检索附近店铺，在内存中完成分页，并补充距离字段
 
-## GEO 基础
+## GEO 数据结构
 
-### GeoHash 编码
+GEO 是 Geolocation 的简写形式，代表地理坐标。Redis 在 3.2 版本中加入了对 GEO 的支持，允许存储地理坐标信息，帮助我们根据经纬度来检索数据。
 
-GEO 的核心是 GeoHash：把经纬度分别按二分法编码成二进制串，经度取 26 位、纬度取 26 位，再交错合并成 52 位整数。这个整数就是 SortedSet 中的 score。
+### 常见命令
 
-编码之后有两个直接结果：
+| 命令 | 语法 | 说明 | 返回值 |
+|------|------|------|--------|
+| GEOADD | `GEOADD key longitude latitude member` | 写入成员的经纬度 | 新添加的成员数量，仅更新坐标不计入 |
+| GEODIST | `GEODIST key member1 member2` | 计算两个成员之间的距离，默认单位为米 | 距离值，成员不存在时为 nil |
+| GEOHASH | `GEOHASH key member` | 返回成员坐标对应的 GeoHash 字符串 | GeoHash 字符串列表 |
+| GEOPOS | `GEOPOS key member` | 返回成员保存的经纬度 | 坐标列表，受编码精度影响存在误差 |
+| GEORADIUS | `GEORADIUS key longitude latitude radius unit` | 以指定坐标为中心、按半径搜索，并按距离排序，6.2 起废弃 | 成员列表，可附带距离 |
+| GEOSEARCH | `GEOSEARCH key FROMLONLAT longitude latitude BYRADIUS radius unit` | 在圆形或矩形范围内搜索，并按距离排序，需 6.2 及以上 | 成员列表，可附带距离 |
+| GEOSEARCHSTORE | `GEOSEARCHSTORE destination source FROMLONLAT longitude latitude BYRADIUS radius unit` | 与 GEOSEARCH 相同，但把结果写入指定 key | 写入的成员数量 |
 
-- **相邻的点编码相近**：同一区域的店铺 score 落在连续区间内，范围查询退化为对 ZSet 的区间扫描，不需要遍历全部数据
-- **精度由位数决定**：52 位编码的误差约 0.6 米，足以满足“附近搜索”的需求
-
-代价是边界问题：恰好落在不同区块交界处的两个点，编码可能相差很远。因此 Redis 执行搜索时并不会只查一个区块，而是检查目标点周围的多个区块再合并结果，这一步由命令内部完成。
-
-### 常用命令
-
-| 命令 | 作用 | 示例 |
-|------|------|------|
-| `GEOADD` | 添加位置的经度和纬度 | `GEOADD shop:geo:1 116.397 39.908 1` |
-| `GEOPOS` | 查询成员的坐标 | `GEOPOS shop:geo:1 1` |
-| `GEODIST` | 计算两个成员的距离 | `GEODIST shop:geo:1 1 2 km` |
-| `GEOHASH` | 返回成员的 GeoHash 字符串 | `GEOHASH shop:geo:1 1` |
-| `GEOSEARCH` | 按半径或矩形范围搜索成员 | `GEOSEARCH shop:geo:1 FROMLONLAT 116.397 39.908 BYRADIUS 5 km ASC WITHDIST` |
-
-命令使用时有几点需要注意：
+使用命令时有几点需要注意：
 
 - 经度范围是 `[-180, 180]`，纬度范围是 `[-85.05112878, 85.05112878]`，超出范围会直接报错
-- `GEOSEARCH` 从 Redis 6.2 开始提供，用于替代 `GEORADIUS`；`BYRADIUS` 表示圆形范围，`BYBOX` 表示矩形范围
+- `GEOSEARCH` 的 `BYRADIUS` 表示圆形范围，`BYBOX` 表示矩形范围
 - 排序参数 `ASC`、`DESC` 控制距离排序，`WITHDIST` 让结果附带距离，`COUNT` 限制返回条数
 - 经纬度顺序固定为“经度在前、纬度在后”，与 `Point(x, y)` 的写法一致
 
-:::: tip GEO 底层就是 SortedSet
-`GEOADD` 写入的 key 实际是一个 ZSet：member 是店铺 ID，score 是 52 位 GeoHash 整数。因此可以用 `ZCARD` 统计数量、`ZREM` 删除成员；但不要用 `ZADD` 手动改 score，那样坐标会失效。
-::::
+### 命令示例
+
+下面用几个火车站作为示例数据，依次演示添加、测距和范围搜索：
+
+```bash
+# 1. 添加车站数据，member 为车站名
+GEOADD stations 116.378248 39.865275 beijing-south  # 北京南站
+GEOADD stations 116.42803 39.903738 beijing         # 北京站
+GEOADD stations 116.322287 39.893729 beijing-west   # 北京西站
+
+# 2. 计算北京西站到北京站的距离，单位 km
+GEODIST stations beijing-west beijing km
+
+# 3. 以天安门为圆心，查询 10km 内的车站，按距离升序返回并附带距离
+GEOSEARCH stations FROMLONLAT 116.397904 39.909005 BYRADIUS 10 km ASC WITHDIST
+```
+
+三条命令分别返回写入的成员数量、两站之间的距离，以及按距离从近到远排列的 member 和对应距离。天安门只是查询的圆心，不需要作为成员写入。
+
+### 底层原理
+
+#### GeoHash 编码
+
+`GEOADD` 并不会直接保存经纬度，而是先通过 GeoHash 将二维坐标转换成一个 52 位整数，再将这个整数作为 SortedSet 的 score。
+
+编码时先对经度和纬度分别做二分：取值区间每次对半切分，坐标落在左半记 `0`、右半记 `1`，各得到 26 位二进制串。二分的过程相当于把地图切成一层层矩形网格，格子越细、编码越长；最后把两个串按位交错，拼成一个 52 位整数。
+
+```text
+经度：101010...（26 位）
+纬度：011001...（26 位）
+交错：100111001100...（52 位）
+```
+
+这种编码方式有两个特点：
+
+- **空间局部性**：地理位置相近的点通常具有相同或相近的 GeoHash 前缀，可以利用编码范围缩小搜索范围；但编码数值相近，并不代表实际地理距离一定相近
+- **编码精度**：编码位数越多，划分的网格越细，坐标精度越高；Redis 使用 52 位编码，在精度与存储之间取得平衡
+
+::: tip 网格边界问题
+GeoHash 会将地理区域划分成多个网格。如果两个位置恰好位于网格边界两侧，即使实际距离很近，也可能得到不同的 GeoHash 编码。
+
+例如搜索某个位置周围 1 公里内的地点时，符合条件的地点可能分布在多个网格中。如果只搜索中心位置所在的网格，就会遗漏其他网格中的地点。为此，Redis 在执行 `GEOSEARCH` 时会自动覆盖搜索范围涉及的相邻网格，业务侧只需传入中心点和半径。
+:::
+
+#### SortedSet 存储
+
+Redis GEO 的底层就是一个 SortedSet，并没有引入新的数据结构：member 存成员标识，score 存 GeoHash 编码得到的 52 位整数。
+
+```bash
+# 一次写入三个车站
+GEOADD stations \
+  116.378248 39.865275 beijing-south \
+  116.428030 39.903738 beijing \
+  116.322287 39.893729 beijing-west
+```
+
+底层可以简化理解为：
+
+| Member | Score |
+|--------|-------|
+| beijing-south | GeoHash 编码值 |
+| beijing | GeoHash 编码值 |
+| beijing-west | GeoHash 编码值 |
+
+GEO 底层使用 SortedSet 实现，这带来两点便利：
+
+* **地理搜索**：GeoHash 编码作为 score 存入 ZSet，搜索时先按编码范围筛出候选成员，再计算它们与搜索中心的实际距离，排除超出半径的成员，最后按距离排序返回
+* **命令复用**：底层同为 ZSet，因此可以直接用 `ZCARD`、`ZREM`、`ZRANGE`、`ZSCAN` 等命令操作 GEO 数据
+
+::: warning 不要手动修改 score
+`ZADD` 会直接修改成员的 score，而 GEO 的 score 存储的是 GeoHash 编码值。一旦被修改，地理位置信息就被破坏，`GEOPOS`、`GEODIST`、`GEOSEARCH` 等命令将无法正确获取坐标或计算距离。
+:::
 
 ## 数据准备
 
