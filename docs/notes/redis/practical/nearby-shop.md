@@ -118,38 +118,11 @@ GEO 底层使用 SortedSet 实现，这带来两点便利：
 | 请求方式 | GET |
 | 请求路径 | `/shop/of/type` |
 | 请求参数 | `typeId`（店铺类型）、`current`（页码）、`x`、`y`（当前经纬度，可为空） |
-| 返回结果 | `Result` 对象，`data` 为店铺列表，每条结果中的 `distance` 为距离（米） |
+| 返回结果 | `Result` 对象，`data` 为 `List<Shop>`，每条结果中的 `distance` 为距离（米） |
 
 ### 数据准备
 
-#### 表结构与实体
-
-`tb_shop` 用 `x`、`y` 两个 `double` 字段保存经纬度，写入 Redis 时直接读取这两个字段。搜索结果还需要展示距离，而距离不属于数据库字段，因此在 `Shop` 实体中增加一个标记为非表字段的属性：
-
-```java
-@Data
-@TableName("tb_shop")
-public class Shop {
-
-    @TableId(type = IdType.AUTO)
-    private Long id;
-    private String name;
-    private Long typeId;
-    private String images;
-    private String area;
-    private String address;
-    private Double x;          // 经度
-    private Double y;          // 纬度
-    // ... 其余字段省略
-
-    @TableField(exist = false)
-    private Double distance;   // 距当前用户的距离，单位：米
-}
-```
-
-#### 导入店铺坐标
-
-搜索时一般会按店铺类型筛选，因此把坐标按 `typeId` 分组存储，key 为 `shop:geo:{typeId}`，member 为店铺 ID：
+坐标导入的目标，是让每个店铺类型对应一个 ZSet，同一类型的店铺写入同一个 key。
 
 ```java
 @Test
@@ -164,6 +137,7 @@ void loadShopData() {
     // 3. 逐组写入 Redis
     for (Map.Entry<Long, List<Shop>> entry : map.entrySet()) {
         Long typeId = entry.getKey();
+        // RedisConstants.SHOP_GEO_KEY = "shop:geo:"
         String key = RedisConstants.SHOP_GEO_KEY + typeId;
 
         // 3.1 把同类型的店铺转换为 GEO 位置：member 为店铺 ID，坐标为经纬度
@@ -181,17 +155,20 @@ void loadShopData() {
 }
 ```
 
-其中 key 前缀沿用 `RedisConstants` 的风格定义：
-
-```java
-public static final String SHOP_GEO_KEY = "shop:geo:";
-```
-
 **关键实现点：**
 
-1. **按类型分组**：查询时能直接定位到一个 key，避免所有店铺挤在同一个大集合里
-2. **member 用店铺 ID**：搜索结果只返回 ID 和距离，再按 ID 回表查询店铺详情
+1. **Stream 分组**：`Collectors.groupingBy(Shop::getTypeId)` 把店铺按类型聚成 `Map<Long, List<Shop>>`，一次完成分组，省去手写循环逐条判断
+2. **GeoLocation 封装**：每个店铺用 `GeoLocation<>(member, Point)` 表示，member 为店铺 ID，`Point` 为经纬度坐标；批量收集后交给 `add`，对应的就是一次 `GEOADD`
 3. **批量写入**：一次 `GEOADD` 提交多个成员，比循环单条写入少很多网络往返
+
+导入完成后，Redis 中的数据结构如下：key 为 `shop:geo:{typeId}`，member 为店铺 ID，score 为 GeoHash 编码值。
+
+| Key | Member | Score |
+|-----|--------|-------|
+| `shop:geo:1` | `1001` | 52 位 GeoHash 整数 |
+| `shop:geo:1` | `1002` | 52 位 GeoHash 整数 |
+| `shop:geo:2` | `2001` | 52 位 GeoHash 整数 |
+| `shop:geo:2` | `2002` | 52 位 GeoHash 整数 |
 
 :::: warning 数据同步
 上面的代码是一次性初始化脚本。真实环境中店铺会新增、修改，坐标变化后必须同步更新 GEO，否则搜索结果与数据库不一致。可以在店铺增删改时维护对应 key，并配合定时任务做全量校准。
