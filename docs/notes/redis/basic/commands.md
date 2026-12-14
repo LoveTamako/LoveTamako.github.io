@@ -2,7 +2,11 @@
 
 ## Redis 数据结构介绍
 
-Redis 是一个 key-value 数据库，key 一般是 String 类型，value 支持多种数据结构类型。
+Redis 是一个 key-value 数据库，key 一般是 String 类型，value 支持多种数据结构。按底层实现可分为三类：
+
+- **基本类型**：String、List、Hash、Set、SortedSet，各自有独立的底层结构
+- **独立类型**：Stream，Redis 5.0 新增的消息流结构
+- **基于基本类型实现的功能**：BitMap/Bitfield 基于 String，GEO 基于 SortedSet，HyperLogLog 基于 String 编码
 
 | 数据类型 | 说明 | 数据示例 | 典型应用场景 |
 |---------|------|---------|------------|
@@ -11,9 +15,10 @@ Redis 是一个 key-value 数据库，key 一般是 String 类型，value 支持
 | List | 列表 | `["A", "B", "C"]` | 消息队列、文章列表 |
 | Set | 集合 | `{"A", "B", "C"}` | 标签、好友关系、抽奖 |
 | SortedSet | 有序集合 | `{A:100, B:90, C:80}` | 排行榜、延时队列 |
-| GEO | 地理坐标 | `(116.4, 39.9)` | 附近的人、打卡签到 |
-| BitMap | 位图 | `1011010` | 签到统计、用户在线状态 |
-| HyperLogLog | 基数统计 | 去重计数 `≈10000` | UV统计、独立访客计数 |
+| Stream | 消息流 | 只追加的消息序列 | 消息队列、事件溯源 |
+| BitMap | 位图（底层 String） | `1011010` | 签到统计、用户在线状态 |
+| GEO | 地理坐标（底层 SortedSet） | `(116.4, 39.9)` | 附近的人、打卡签到 |
+| HyperLogLog | 基数统计（底层 String） | 去重计数 `≈10000` | UV统计、独立访客计数 |
 
 ::: tip
 在 [Redis 官网](https://redis.io/commands) 可以查看所有命令的详细文档，也可以使用 `help [command]` 查看命令的具体用法。

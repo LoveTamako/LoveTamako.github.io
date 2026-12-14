@@ -23,6 +23,7 @@ export const redisSidebar = [
                     { text: '4. 达人探店', link: '/notes/redis/practical/blogger-follow' },
                     { text: '5. 好友关注', link: '/notes/redis/practical/friend-following' },
                     { text: '6. 附近商户', link: '/notes/redis/practical/nearby-shop' },
+                    { text: '7. 用户签到', link: '/notes/redis/practical/user-sign-in' },
                 ]
             }
         ]
