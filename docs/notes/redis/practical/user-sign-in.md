@@ -62,25 +62,15 @@ Redis 没有独立的 BitMap 类型，而是基于 String 提供位操作命令�
 
 | 命令 | 语法 | 说明 | 返回值 |
 |------|------|------|--------|
-| SETBIT | `SETBIT key offset value` | 设置指定偏移量的位值（0 或 1） | 该位原来的值 |
-| GETBIT | `GETBIT key offset` | 获取指定偏移量的位值 | 0 或 1 |
+| SETBIT | `SETBIT key offset value` | 设置指定位置的位值（0 或 1） | 该位原来的值 |
+| GETBIT | `GETBIT key offset` | 获取指定位置的位值 | 0 或 1 |
 | BITCOUNT | `BITCOUNT key [start end]` | 统计指定范围内值为 1 的位数 | 数量 |
-| BITPOS | `BITPOS key bit [start end]` | 查找第一个值为指定 bit 的位置 | 偏移量，找不到返回 -1 |
-| BITFIELD | `BITFIELD key GET type offset` | 按位段读取整数，type 形如 `u8`、`i16` | 结果列表 |
+| BITFIELD | `BITFIELD key GET\|SET\|INCRBY type offset` | 按位段查询、修改或自增，type 形如 `u8`、`i16`；读取结果组合为十进制整数，高位对应起始 offset | 十进制结果列表 |
+| BITFIELD_RO | `BITFIELD_RO key GET type offset` | BITFIELD 的只读版本，只允许 GET | 十进制结果列表 |
+| BITOP | `BITOP AND\|OR\|XOR\|NOT destkey key [key ...]` | 对一个或多个 key 做位运算，结果存入 destkey | 结果字符串的长度（字节） |
+| BITPOS | `BITPOS key bit [start end]` | 查找指定范围内第一个 0 或 1 的位置 | 偏移量，找不到返回 -1 |
 
-命令使用时有两点需要注意：
-
-- `offset` 从 0 开始计数，最大为 `2^32 - 1`，对应 String 上限 512MB
-- `BITFIELD` 读取多个位时会组合成一个整数，**最高位对应起始 offset，最低位对应结束 offset**，统计连续签到时依赖这一点
-
-### 空间估算
-
-按月分片后，每个用户每月最多 31 个 bit，约 4 个字节：
-
-- 1000 万用户一个月约 39MB
-- 1 亿用户一个月约 388MB
-
-同样的数据如果按“一天一条记录”存储，仅主键和用户 ID 就远超这个量级。
+使用时需要注意，`offset` 从 0 开始计数，最大为 `2^32 - 1`，对应 String 上限 512MB。
 
 ## 签到功能
 
