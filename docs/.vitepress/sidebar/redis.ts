@@ -26,6 +26,12 @@ export const redisSidebar = [
                     { text: '7. 用户签到', link: '/notes/redis/practical/user-sign-in' },
                     { text: '8. UV 统计', link: '/notes/redis/practical/uv-statistics' },
                 ]
+            },
+            {
+                text: '高级',
+                link: '/notes/redis/advanced/',
+                collapsed: true,
+                items: []
             }
         ]
     },
