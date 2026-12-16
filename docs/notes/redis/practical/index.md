@@ -27,10 +27,10 @@
 **解决方案：** 使用 Redis 作为共享 Session 存储，实现跨服务器的用户会话管理。
 
 **涉及知识点：**
-- Redis String 数据类型
+- Redis String / Hash 数据类型
 - Session 共享原理
-- Token 认证机制
-- 过期时间设置
+- Token 认证与登录拦截器
+- 登录状态续期
 
 ---
 
@@ -44,9 +44,10 @@
 
 **涉及知识点：**
 - 缓存更新策略（Cache Aside Pattern）
-- 缓存穿透（布隆过滤器、缓存空对象）
-- 缓存雪崩（随机过期时间、服务降级）
+- 缓存穿透（缓存空对象、布隆过滤器）
+- 缓存雪崩（随机 TTL、服务降级）
 - 缓存击穿（互斥锁、逻辑过期）
+- 通用缓存工具类（CacheClient）
 
 ---
 
@@ -59,10 +60,10 @@
 **解决方案：** 利用 Redis 实现库存预减、分布式锁控制并发、消息队列异步下单。
 
 **涉及知识点：**
-- Redis 计数器（INCRBY、DECRBY）
-- Lua 脚本保证操作原子性
-- 分布式锁实现（SETNX、Redisson）
-- 消息队列（List、PubSub、Stream）
+- Redis 全局唯一 ID（INCR 自增）
+- Lua 脚本保证原子性
+- 分布式锁实现（SET NX、Lua 解锁、Redisson）
+- 异步下单（阻塞队列、Redis Stream 消费者组）
 
 ---
 
@@ -75,9 +76,9 @@
 **解决方案：** 使用 Set 记录点赞用户，使用 SortedSet 实现时间排序。
 
 **涉及知识点：**
-- Redis Set 集合操作
-- Redis SortedSet 有序集合
-- 点赞去重与排序
+- Redis Set 与 SortedSet
+- 点赞状态判断与取消点赞
+- 点赞时间排序与 Top 5
 
 ---
 
@@ -90,9 +91,9 @@
 **解决方案：** 基于 Set 集合实现关注关系，利用集合交集查询共同关注，使用 SortedSet 实现 Feed 流。
 
 **涉及知识点：**
-- Set 集合的交集、并集运算
-- 关注模型设计（推模式 vs 拉模式）
-- Feed 流实现（Timeline、智能排序）
+- SINTER 求共同关注
+- 关注模型（推模式 vs 拉模式）
+- ZSet 收件箱存储 Feed 流
 - 滚动分页查询
 
 ---
@@ -107,8 +108,8 @@
 
 **涉及知识点：**
 - Redis GEO 数据结构
-- GeoHash 算法原理
-- GEOADD、GEORADIUS 命令
+- GeoHash 编码原理
+- GEOADD、GEOSEARCH 等命令
 
 ---
 
@@ -118,12 +119,12 @@
 
 **核心问题：** 记录用户每日签到状态，统计连续签到天数。
 
-**解决方案：** 利用 Bitmap 实现高效的签到状态存储，极大节省内存空间。
+**解决方案：** 利用 BitMap 实现高效的签到状态存储，极大节省内存空间。
 
 **涉及知识点：**
-- Bitmap 位图操作
-- SETBIT、GETBIT、BITCOUNT 命令
-- 内存优化（1 亿用户一个月签到数据仅需 37MB）
+- BitMap 位图原理
+- SETBIT、BITFIELD 命令
+- 内存优化（1000 万用户一个月约 39MB）
 
 ---
 
@@ -133,9 +134,9 @@
 
 **核心问题：** 海量用户访问数据的去重统计，内存消耗问题。
 
-**解决方案：** 使用 HyperLogLog 实现高效的基数统计，误差率 0.81%。
+**解决方案：** 使用 HyperLogLog 实现高效的基数统计，误差小于 0.81%。
 
 **涉及知识点：**
-- HyperLogLog 概率算法
-- PFADD、PFCOUNT 命令
-- UV vs PV 统计场景
+- HyperLogLog 基数估算（固定 12KB，误差约 0.81%）
+- PFADD、PFCOUNT、PFMERGE 命令
+- UV 与 PV 的区别
