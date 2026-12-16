@@ -729,3 +729,12 @@ body {
   scroll-snap-stop: always;
   min-height: 100vh;
 }
+
+/* 只影响 tip 容器内的链接 */
+.vp-doc .custom-block.tip a {
+  color: #2563eb;
+}
+
+.dark .vp-doc .custom-block.tip a {
+  color: var(--color-accent-blue-400);
+}
