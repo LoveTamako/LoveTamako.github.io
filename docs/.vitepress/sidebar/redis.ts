@@ -31,7 +31,9 @@ export const redisSidebar = [
                 text: '高级',
                 link: '/notes/redis/advanced/',
                 collapsed: true,
-                items: []
+                items: [
+                    { text: '1. 分布式缓存', link: '/notes/redis/advanced/distributed-cache' },
+                ]
             }
         ]
     },
