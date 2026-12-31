@@ -267,7 +267,7 @@ Redis 从 4.0 版本开始支持混合持久化（Hybrid Persistence），它并
 
 ### 搭建主从集群
 
-Redis 主从集群的搭建非常简单，只需要启动多个 Redis 实例，并通过 `SLAVEOF` 命令（5.0 以后也可使用 `REPLICAOF`）指定主从关系即可。
+Redis 主从集群的搭建只需要启动多个 Redis 实例，并通过 `REPLICAOF` 命令指定主从关系即可。Redis 5.0 以前使用 `SLAVEOF`，两者作用相同。
 
 下面通过一台虚拟机模拟主从集群：虚拟机 IP 为 `192.168.150.101`，在它上面启动三个 Redis 实例，端口分别为 7001、7002、7003，配置如下：
 
@@ -279,7 +279,7 @@ Redis 主从集群的搭建非常简单，只需要启动多个 Redis 实例，�
 
 #### 准备实例和配置
 
-要在同一台虚拟机上开启 3 个实例，必须为每个实例准备独立的配置文件和目录，配置文件所在目录也就是该实例的工作目录。
+在同一台虚拟机上启动 3 个 Redis 实例，需要使用不同的端口，并为各实例准备独立的数据目录，避免持久化文件冲突。这里为每个实例复制一份配置文件，工作目录由 `dir` 参数决定，而不是配置文件所在的位置。
 
 **1. 创建目录**
 
@@ -324,34 +324,30 @@ echo 7001 7002 7003 | xargs -t -n 1 cp redis-6.2.4/redis.conf
 
 **4. 修改每个实例的配置**
 
-在 `/tmp` 目录下，为每个实例修改端口、工作目录和声明 IP。
+在 `/tmp` 目录下，分别修改三个实例的 `redis.conf`。以 7001 为例，需要调整的配置如下：
 
-修改端口与工作目录，将端口分别改为 7001、7002、7003，并将 RDB 文件保存位置都改为自己所在目录：
+| 配置项 | 示例值 | 说明 |
+|--------|--------|------|
+| `port` | `7001` | 实例监听的端口 |
+| `dir` | `/tmp/7001/` | 实例的工作目录，用于存放 RDB 等数据文件，确保各实例互相隔离 |
+| `bind` | `127.0.0.1 192.168.150.101` | 实例监听的地址，这里同时监听本机和虚拟机 IP |
+| `replica-announce-ip` | `192.168.150.101` | 实例向主节点通告的 IP，虚拟机有多个 IP 时可显式指定 |
 
-```sh
-sed -i -e 's/6379/7001/g' -e 's/dir .\//dir \/tmp\/7001\//g' 7001/redis.conf
-sed -i -e 's/6379/7002/g' -e 's/dir .\//dir \/tmp\/7002\//g' 7002/redis.conf
-sed -i -e 's/6379/7003/g' -e 's/dir .\//dir \/tmp\/7003\//g' 7003/redis.conf
-```
-
-虚拟机本身有多个 IP，为了避免将来混乱，还需要在 `redis.conf` 中声明每个实例的 IP：
-
-```conf
-# redis 实例的声明 IP
-replica-announce-ip 192.168.150.101
-```
-
-每个目录都要修改，可以逐一执行或一键修改：
+基于 Redis 6.2.4 的原始配置文件，可以用以下命令一次修改三个实例：
 
 ```sh
-# 逐一执行
-sed -i '1a replica-announce-ip 192.168.150.101' 7001/redis.conf
-sed -i '1a replica-announce-ip 192.168.150.101' 7002/redis.conf
-sed -i '1a replica-announce-ip 192.168.150.101' 7003/redis.conf
-
-# 或者一键修改
-printf '%s\n' 7001 7002 7003 | xargs -I{} -t sed -i '1a replica-announce-ip 192.168.150.101' {}/redis.conf
+for port in 7001 7002 7003; do
+    sed -i -e "s/^port .*/port $port/" \
+           -e "s|^dir .*|dir /tmp/$port/|" \
+           -e 's/^#\? *bind .*/bind 127.0.0.1 192.168.150.101/' \
+           -e 's/^#\? *replica-announce-ip .*/replica-announce-ip 192.168.150.101/' \
+           "$port/redis.conf"
+done
 ```
+
+::: warning 注意
+`bind` 决定实例的监听地址，`replica-announce-ip` 只决定对外通告的地址（可选）。本例仅用于隔离的实验环境，不要将未认证的 Redis 暴露到不受信任的网络。
+:::
 
 #### 启动
 
@@ -368,31 +364,25 @@ redis-server 7003/redis.conf
 
 #### 开启主从关系
 
-现在三个实例之间还没有任何关系，配置主从可以使用 `SLAVEOF` 命令（Redis 5.0 以后新增了 `REPLICAOF`，与 `SLAVEOF` 效果一致），有临时和永久两种模式：
+现在三个实例之间还没有任何关系，主从关系可以通过配置文件或 `REPLICAOF` 命令建立：
 
-- **永久生效**：修改配置文件，在 `redis.conf` 中添加一行配置：`replicaof <masterip> <masterport>`
-- **临时生效**：使用 `redis-cli` 客户端连接到 Redis 服务，执行 `SLAVEOF` 命令，重启后失效
+- **持久生效**：在从节点的 `redis.conf` 中添加 `replicaof <masterip> <masterport>`，重启后自动连接主节点。
+- **临时生效**：在从节点执行 `REPLICAOF` 命令，不写入配置文件时，重启后会恢复原配置。
 
 命令格式：
 
 ```sh
-SLAVEOF <masterip> <masterport>
+REPLICAOF <masterip> <masterport>
 ```
 
 这里为了演示方便，采用临时生效的方式。
 
-通过 `redis-cli` 分别连接 7002 和 7003，各执行一次 `SLAVEOF` 命令：
+通过 `redis-cli` 分别在 7002 和 7003 上执行 `REPLICAOF` 命令：
 
 ```sh
-# 连接 7002
-redis-cli -p 7002
-# 执行 SLAVEOF
-SLAVEOF 192.168.150.101 7001
-
-# 连接 7003
-redis-cli -p 7003
-# 执行 SLAVEOF
-SLAVEOF 192.168.150.101 7001
+# 将 7002 和 7003 设置为 7001 的从节点
+redis-cli -p 7002 REPLICAOF 192.168.150.101 7001
+redis-cli -p 7003 REPLICAOF 192.168.150.101 7001
 ```
 
 #### 查看主从关系
@@ -402,9 +392,10 @@ SLAVEOF 192.168.150.101 7001
 ```sh
 redis-cli -p 7001 INFO replication
 redis-cli -p 7002 INFO replication
+redis-cli -p 7003 INFO replication
 ```
 
-主节点可以看到 `role:master`，以及从节点数量；从节点可以看到 `role:slave`，以及主节点的 IP、端口和复制状态。
+主节点应显示 `role:master`、`connected_slaves:2`；从节点应显示 `role:slave`、`master_link_status:up`，以及主节点的 IP 和端口。
 
 #### 测试
 
@@ -421,7 +412,16 @@ redis-cli -p 7002 GET name
 redis-cli -p 7003 GET name
 ```
 
-如果能够读取到 `Redis`，说明主从复制建立成功。
+等待同步完成后，如果两个从节点都能读取到 `Redis`，说明主从复制建立成功。
+
+### 主从复制原理
+
+主从复制分为**全量同步**和**增量同步**两种方式：
+
+- **全量同步**：从节点首次连接主节点，或无法继续进行增量同步时，主节点生成 RDB 快照并发送给从节点，同时缓存同步期间产生的写命令；从节点加载快照后，再执行后续命令，恢复到主节点的数据状态。
+- **增量同步**：主节点持续向从节点发送写命令。如果从节点短暂断开，重新连接时会携带复制 ID 和复制偏移量（offset），主节点根据复制积压缓冲区（replication backlog）中保留的命令判断是否可以补发缺失数据；若所需数据已不在缓冲区中，则需要重新全量同步。
+
+例如，从节点断开前同步到了偏移量 100，主节点后来推进至 150；如果这段复制数据仍在积压缓冲区内，并且复制 ID 匹配，就只需要补发断开期间遗漏的数据，无需重新复制整个数据库。
 
 ## 哨兵
 
