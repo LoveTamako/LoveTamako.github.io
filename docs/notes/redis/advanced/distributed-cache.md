@@ -261,61 +261,165 @@ Redis 从 4.0 版本开始支持混合持久化（Hybrid Persistence），它并
 
 Redis 主从集群的搭建非常简单，只需要启动多个 Redis 实例，并通过 `REPLICAOF` 命令指定主从关系即可。
 
-假设在同一台服务器上启动三个 Redis 实例，端口分别为 6379、6380、6381，其中 6379 作为主节点，6380 和 6381 作为从节点。
+下面通过一台虚拟机模拟主从集群：虚拟机 IP 为 `192.168.150.101`，在它上面启动三个 Redis 实例，端口分别为 7001、7002、7003，配置如下：
 
-**1. 启动 Redis 实例**
+| IP | PORT | 角色 |
+|----|------|------|
+| 192.168.150.101 | 7001 | master |
+| 192.168.150.101 | 7002 | slave |
+| 192.168.150.101 | 7003 | slave |
 
+#### 准备实例和配置
+
+要在同一台虚拟机上开启 3 个实例，必须为每个实例准备独立的配置文件和目录，配置文件所在目录也就是该实例的工作目录。
+
+**1. 创建目录**
+
+在 `/tmp` 目录下创建三个以端口命名的文件夹：
+
+```sh
+# 进入 /tmp 目录
+cd /tmp
+
+# 创建目录
+mkdir 7001 7002 7003
 ```
-redis-server --port 6379
-redis-server --port 6380
-redis-server --port 6381
+
+**2. 恢复原始配置**
+
+修改 `redis-6.2.4/redis.conf` 文件，将其中的持久化模式改为默认的 RDB 模式，AOF 保持关闭状态：
+
+```conf
+# 开启 RDB
+# save ""
+save 3600 1
+save 300 100
+save 60 10000
+
+# 关闭 AOF
+appendonly no
 ```
 
-**2. 建立主从关系**
+**3. 拷贝配置文件到每个实例目录**
 
-分别将 6380 和 6381 配置为 6379 的从节点：
+在 `/tmp` 目录下，将 `redis-6.2.4/redis.conf` 文件拷贝到三个实例目录中：
 
+```sh
+# 方式一：逐个拷贝
+cp redis-6.2.4/redis.conf 7001
+cp redis-6.2.4/redis.conf 7002
+cp redis-6.2.4/redis.conf 7003
+
+# 方式二：管道组合命令，一键拷贝
+echo 7001 7002 7003 | xargs -t -n 1 cp redis-6.2.4/redis.conf
 ```
-# 将 6380 配置为 6379 的从节点
-redis-cli -p 6380 REPLICAOF 127.0.0.1 6379
 
-# 将 6381 配置为 6379 的从节点
-redis-cli -p 6381 REPLICAOF 127.0.0.1 6379
+**4. 修改每个实例的端口、工作目录**
+
+修改每个文件夹内的配置文件，将端口分别修改为 7001、7002、7003，并将 RDB 文件保存位置都修改为自己所在目录（在 `/tmp` 目录执行）：
+
+```sh
+sed -i -e 's/6379/7001/g' -e 's/dir .\//dir \/tmp\/7001\//g' 7001/redis.conf
+sed -i -e 's/6379/7002/g' -e 's/dir .\//dir \/tmp\/7002\//g' 7002/redis.conf
+sed -i -e 's/6379/7003/g' -e 's/dir .\//dir \/tmp\/7003\//g' 7003/redis.conf
 ```
 
-命令格式：`REPLICAOF <master-ip> <master-port>`。
+**5. 修改每个实例的声明 IP**
 
-**3. 查看主从关系**
+虚拟机本身有多个 IP，为了避免将来混乱，需要在 `redis.conf` 文件中指定每一个实例的绑定 IP 信息，格式如下：
+
+```conf
+# redis 实例的声明 IP
+replica-announce-ip 192.168.150.101
+```
+
+每个目录都要修改，可以在 `/tmp` 目录下执行以下命令：
+
+```sh
+# 逐一执行
+sed -i '1a replica-announce-ip 192.168.150.101' 7001/redis.conf
+sed -i '1a replica-announce-ip 192.168.150.101' 7002/redis.conf
+sed -i '1a replica-announce-ip 192.168.150.101' 7003/redis.conf
+
+# 或者一键修改
+printf '%s\n' 7001 7002 7003 | xargs -I{} -t sed -i '1a replica-announce-ip 192.168.150.101' {}/redis.conf
+```
+
+#### 启动
+
+为了方便查看日志，可以打开 3 个 SSH 窗口，分别在 `/tmp` 目录下启动 3 个 Redis 实例：
+
+```sh
+# 第 1 个
+redis-server 7001/redis.conf
+# 第 2 个
+redis-server 7002/redis.conf
+# 第 3 个
+redis-server 7003/redis.conf
+```
+
+#### 开启主从关系
+
+现在三个实例之间还没有任何关系，配置主从可以使用 `SLAVEOF` 命令（Redis 5.0 以后新增了 `REPLICAOF`，与 `SLAVEOF` 效果一致），有临时和永久两种模式：
+
+- **永久生效**：修改配置文件，在 `redis.conf` 中添加一行配置：`replicaof <masterip> <masterport>`
+- **临时生效**：使用 `redis-cli` 客户端连接到 Redis 服务，执行 `SLAVEOF` 命令，重启后失效
+
+命令格式：
+
+```sh
+SLAVEOF <masterip> <masterport>
+```
+
+这里为了演示方便，使用方式二（临时生效）。通过 `redis-cli` 命令连接 7002，执行以下命令：
+
+```sh
+# 连接 7002
+redis-cli -p 7002
+# 执行 SLAVEOF
+SLAVEOF 192.168.150.101 7001
+```
+
+通过 `redis-cli` 命令连接 7003，执行以下命令：
+
+```sh
+# 连接 7003
+redis-cli -p 7003
+# 执行 SLAVEOF
+SLAVEOF 192.168.150.101 7001
+```
+
+**6. 查看主从关系**
 
 通过 `INFO replication` 查看 Redis 实例的复制状态：
 
 ```
-redis-cli -p 6379 INFO replication
-redis-cli -p 6380 INFO replication
+redis-cli -p 7001 INFO replication
+redis-cli -p 7002 INFO replication
 ```
 
 主节点可以看到 `role:master`，以及从节点数量；从节点可以看到 `role:slave`，以及主节点的 IP、端口和复制状态。
 
-**4. 验证数据同步**
+#### 测试
 
 在主节点写入数据：
 
 ```
-redis-cli -p 6379 SET name Redis
+redis-cli -p 7001 SET name Redis
 ```
 
 在从节点读取数据：
 
 ```
-redis-cli -p 6380 GET name
-redis-cli -p 6381 GET name
+redis-cli -p 7002 GET name
+redis-cli -p 7003 GET name
 ```
 
 如果能够读取到 `Redis`，说明主从复制建立成功。
 
 **注意：**
 
-- 使用 `REPLICAOF` 命令建立的主从关系属于运行时配置，Redis 重启后不会自动保留。需要持久化时，可以在从节点的 `redis.conf` 中配置 `replicaof 127.0.0.1 6379`。
+- 使用 `REPLICAOF` 命令建立的主从关系属于运行时配置，Redis 重启后不会自动保留。需要持久化时，可以在从节点的 `redis.conf` 中配置 `replicaof 192.168.150.101 7001`。
 - Redis 主从复制默认采用异步复制，主节点执行写操作后，不需要等待从节点完成同步就可以返回结果，因此可能存在数据延迟。
 - 从节点默认处于只读模式，不能直接执行写操作。
 - 主从复制本身不具备自动故障转移能力。如果主节点宕机，需要借助 Redis Sentinel 等机制实现故障检测和主从切换。
