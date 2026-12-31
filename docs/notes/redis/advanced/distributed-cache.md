@@ -379,18 +379,16 @@ redis-server 7003/redis.conf
 SLAVEOF <masterip> <masterport>
 ```
 
-这里为了演示方便，采用临时生效的方式。通过 `redis-cli` 命令连接 7002，执行以下命令：
+这里为了演示方便，采用临时生效的方式。
+
+通过 `redis-cli` 分别连接 7002 和 7003，各执行一次 `SLAVEOF` 命令：
 
 ```sh
 # 连接 7002
 redis-cli -p 7002
 # 执行 SLAVEOF
 SLAVEOF 192.168.150.101 7001
-```
 
-通过 `redis-cli` 命令连接 7003，执行以下命令：
-
-```sh
 # 连接 7003
 redis-cli -p 7003
 # 执行 SLAVEOF
